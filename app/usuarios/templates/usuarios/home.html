@@ -55,6 +55,21 @@
                     </button>
                 </div>
             </article>
+            <article class="relative overflow-hidden rounded-2xl border border-red-200 bg-gradient-to-br from-red-50 via-white to-red-50 p-5 shadow-sm">
+                <h4 class="mt-2 text-lg font-semibold text-slate-900">Reprovados</h4>
+                <p class="text-sm text-slate-500">Instrumentos cuja última análise de certificado reprovou algum ponto, mesmo que a validade ainda esteja em dia.</p>
+                <div class="mt-6 flex items-center gap-3">
+                    <div class="flex-1">
+                        <p id="indicadorReprovados" class="text-3xl font-bold text-red-700">--</p>
+                    </div>
+                    <button type="button" onclick="applyIndicadorFilter('reprovado')" class="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50">
+                        <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4h18l-7 8v6l-4 2v-8z" />
+                        </svg>
+                        Filtrar
+                    </button>
+                </div>
+            </article>
         </div>
     </section>
 
@@ -111,6 +126,7 @@
                                 <option value="a_calibrar">A calibrar</option>
                                 <option value="atrasado">Atrasado</option>
                                 <option value="sem_analise">Sem análise</option>
+                                <option value="reprovado">Reprovado</option>
                             </select>
                         </label>
                         <div class="block">
@@ -337,6 +353,7 @@ async function loadIndicadoresDashboard() {
     const pontosEl = document.getElementById('indicadorPontosPendentes');
     const operacaoEl = document.getElementById('indicadorOperacao');
     const atrasoEl = document.getElementById('indicadorAtraso');
+    const reprovadosEl = document.getElementById('indicadorReprovados');
     if (!pontosEl || !operacaoEl || !atrasoEl) return;
     try {
         const params = new URLSearchParams();
@@ -350,11 +367,13 @@ async function loadIndicadoresDashboard() {
         pontosEl.textContent = formatNumber(data.pontos_pendentes);
         operacaoEl.textContent = formatNumber(data.instrumentos_operacao);
         atrasoEl.textContent = formatNumber(data.instrumentos_atraso);
+        if (reprovadosEl) reprovadosEl.textContent = formatNumber(data.instrumentos_reprovados);
     } catch (error) {
         console.error('Erro ao carregar indicadores:', error);
         pontosEl.textContent = '—';
         operacaoEl.textContent = '—';
         atrasoEl.textContent = '—';
+        if (reprovadosEl) reprovadosEl.textContent = '—';
     }
 }
 
@@ -565,6 +584,9 @@ buildInstrumentRow = function(inst) {
     const controlBadge = inst.instrumento_controlado
         ? { text: 'Sim', cls: 'bg-indigo-100 text-indigo-800' }
         : { text: 'NÃ£o', cls: 'bg-gray-100 text-gray-700' };
+    const reprovadoBadgeHtml = inst.reprovado
+        ? `<span class="ml-1 px-2 py-1 text-xs font-semibold rounded-full bg-red-600 text-white">Reprovado</span>`
+        : '';
 
     const rawUpdateText = hasActiveFuncionario
         ? `Entregue para: ${inst.status_obj.funcionario}`
@@ -624,7 +646,7 @@ buildInstrumentRow = function(inst) {
                 ${formattedUpdateText}
             </td>
             <td data-col="status_calibracao" class="px-6 py-4">
-                <span class="px-2 py-1 text-xs font-semibold rounded-full ${statusBadge.cls}">${statusBadge.text}</span>
+                <span class="px-2 py-1 text-xs font-semibold rounded-full ${statusBadge.cls}">${statusBadge.text}</span>${reprovadoBadgeHtml}
             </td>
             <td data-col="pontos_analisados" class="px-6 py-4">
                 <span class="px-2 py-1 text-xs font-semibold rounded-full ${pontosBadge.cls}">${pontosBadge.text}</span>
@@ -1072,18 +1094,28 @@ function applyIndicadorFilter(tipo) {
     const controlado = document.getElementById('filterInstrumentoControlado');
     const pontosPendentes = document.getElementById('filterPontosPendentes');
 
-    if (situacao) situacao.value = 'entregue';
-    if (controlado) controlado.value = '1';
-
-    if (tipo === 'pendente_analise') {
-        if (statusCal) statusCal.value = 'sem_analise';
-        if (pontosPendentes) pontosPendentes.checked = true;
-    } else if (tipo === 'atraso') {
-        if (statusCal) statusCal.value = 'atrasado';
+    if (tipo === 'reprovado') {
+        // Reprovados não ficam restritos a instrumentos atualmente entregues a um
+        // funcionário: o instrumento pode estar em qualquer situação e ainda assim
+        // ter sido reprovado na última análise de certificado.
+        if (situacao) situacao.value = '';
+        if (controlado) controlado.value = '1';
+        if (statusCal) statusCal.value = 'reprovado';
         if (pontosPendentes) pontosPendentes.checked = false;
     } else {
-        if (statusCal) statusCal.value = '';
-        if (pontosPendentes) pontosPendentes.checked = false;
+        if (situacao) situacao.value = 'entregue';
+        if (controlado) controlado.value = '1';
+
+        if (tipo === 'pendente_analise') {
+            if (statusCal) statusCal.value = 'sem_analise';
+            if (pontosPendentes) pontosPendentes.checked = true;
+        } else if (tipo === 'atraso') {
+            if (statusCal) statusCal.value = 'atrasado';
+            if (pontosPendentes) pontosPendentes.checked = false;
+        } else {
+            if (statusCal) statusCal.value = '';
+            if (pontosPendentes) pontosPendentes.checked = false;
+        }
     }
 
     currentFilters = getFiltersFromForm();

@@ -43,6 +43,26 @@ def _is_pmc_fluxo_interno(categoria):
 	return _is_pmc_maquinas_solda(pmccat) or pmccat in {'gabaritos', 'gabarito'}
 
 
+def _annotate_tem_reprovado(qs):
+	"""Anota `tem_reprovado`: True quando algum ponto ativo do instrumento tem, na
+	análise mais recente daquele ponto, resultado 'reprovado'. Isso cobre o caso de um
+	instrumento que ainda está dentro do prazo de validade (data em dia) mas cuja
+	última análise de certificado reprovou algum ponto.
+	"""
+	latest_analysis_per_ponto = StatusPontoCalibracao.objects.filter(
+		ponto_calibracao=OuterRef('pk')
+	).order_by('-data_criacao', '-id')
+
+	pontos_reprovados = PontoCalibracao.objects.filter(
+		instrumento=OuterRef('pk'),
+		ativo=True,
+	).annotate(
+		ultimo_resultado=Subquery(latest_analysis_per_ponto.values('resultado')[:1])
+	).filter(ultimo_resultado='reprovado')
+
+	return qs.annotate(tem_reprovado=Exists(pontos_reprovados))
+
+
 def _detect_csv_delimiter(sample_line):
 	"""Infer the delimiter used in a CSV sample line."""
 	if not sample_line:
@@ -216,6 +236,7 @@ def instrumentos_status_api(request):
 		),
 		ultima_analise_data=Subquery(latest_analysis.values('data_criacao')[:1]),
 	)
+	qs = _annotate_tem_reprovado(qs)
 
 	fallback_date = timezone.make_aware(datetime.datetime(1900, 1, 1))
 	if fluxo_interno:
@@ -318,6 +339,8 @@ def instrumentos_status_api(request):
 						pontos_analisados_count__lt=F('total_pontos')
 					)
 				)
+		elif status_calibracao == 'reprovado':
+			qs = qs.filter(tem_reprovado=True)
 
 	pendencias_pontos = (request.GET.get('pendencias_pontos') or '').strip().lower()
 	if pendencias_pontos in {'1', 'true', 'sim', 'yes'}:
@@ -391,6 +414,7 @@ def instrumentos_status_api(request):
 			'descricao': inst.descricao,
 			'tipo': inst.tipo_instrumento.descricao if inst.tipo_instrumento else '',
 			'instrumento_controlado': inst.instrumento_controlado,
+			'reprovado': bool(inst.tem_reprovado),
 			'total_pontos': inst.total_pontos,
 			'data_ultimo_envio': inst.last_envio_data.isoformat() if inst.last_envio_data else None,
 			'primeiro_envio': inst.last_envio_data is None,
@@ -553,11 +577,20 @@ def indicadores_dashboard(request):
 	# Conta instrumentos distintos com ao menos um ponto pendente, não pontos
 	pendentes_pontos = len(instrumentos_pendentes_ids)
 
+	# ===== REPROVADOS =====
+	# Não se restringe a instrumentos "em operação": um instrumento pode estar
+	# com validade em dia (pela data) mas ter sido reprovado na última análise
+	# de certificado, e precisa aparecer aqui independente de quem o possui.
+	instrumentos_reprovados = _annotate_tem_reprovado(active_instrumentos).filter(
+		tem_reprovado=True
+	).count()
+
 	return JsonResponse({
 		'pontos_pendentes': pendentes_pontos,
 		'instrumentos_operacao': instrumentos_operacao,
 		'instrumentos_calibracao': instrumentos_calibracao,
 		'instrumentos_atraso': instrumentos_atraso,
+		'instrumentos_reprovados': instrumentos_reprovados,
 	})
 
 
