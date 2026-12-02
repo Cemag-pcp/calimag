@@ -185,6 +185,27 @@ def instrumento_create(request):
 
 @login_required
 @require_http_methods(["GET"])
+def ultima_tag_por_tipo_api(request):
+    """Retorna o código do último instrumento cadastrado para um tipo de instrumento."""
+    tipo_id = request.GET.get('tipo_instrumento_id')
+    if not tipo_id:
+        return JsonResponse({'success': False, 'message': 'tipo_instrumento_id é obrigatório'}, status=400)
+
+    ultimo = (
+        Instrumento.objects
+        .filter(tipo_instrumento_id=tipo_id)
+        .order_by('-data_cadastro', '-id')
+        .first()
+    )
+
+    return JsonResponse({
+        'success': True,
+        'codigo': ultimo.codigo if ultimo else None,
+    })
+
+
+@login_required
+@require_http_methods(["GET"])
 def tipos_instrumento_api(request):
     """API para listar tipos de instrumento ativos"""
     try:

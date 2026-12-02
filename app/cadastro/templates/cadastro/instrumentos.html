@@ -141,8 +141,9 @@
                 <div>
                     <label class="block text-sm font-medium text-gray-700 mb-1">Código *</label>
                     <input type="text" id="codigo" required class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
+                    <p id="ultimaTagHint" class="mt-1 text-xs text-gray-500"></p>
                 </div>
-                
+
                 <div>
                     <label class="block text-sm font-medium text-gray-700 mb-1">Tipo *</label>
                     <select id="tipo_instrumento_id" required class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
@@ -938,7 +939,34 @@ function openCreateModal() {
     document.getElementById('instrumento_controlado').checked = true;
     document.getElementById('instrumentoModal').classList.remove('hidden');
     document.getElementById('periodicidade').value = 365;
+    const hint = document.getElementById('ultimaTagHint');
+    if (hint) hint.textContent = '';
 }
+
+// Ao selecionar o tipo de instrumento (apenas no cadastro de um novo instrumento),
+// busca e preenche automaticamente a última tag cadastrada para aquele tipo.
+document.getElementById('tipo_instrumento_id').addEventListener('change', async function() {
+    const instrumentoId = document.getElementById('instrumentoId').value;
+    const hint = document.getElementById('ultimaTagHint');
+    const tipoId = this.value;
+
+    if (hint) hint.textContent = '';
+    if (instrumentoId || !tipoId) return; // só no cadastro de novo instrumento
+
+    try {
+        const resp = await fetch(`/cadastro/api/instrumentos/ultima-tag/?tipo_instrumento_id=${tipoId}`);
+        const data = await resp.json();
+        if (data.success && data.codigo) {
+            const codigoInput = document.getElementById('codigo');
+            if (codigoInput && !codigoInput.value.trim()) {
+                codigoInput.value = data.codigo;
+            }
+            if (hint) hint.textContent = `Última tag cadastrada para este tipo: ${data.codigo}`;
+        }
+    } catch (e) {
+        console.error('Erro ao buscar última tag do tipo:', e);
+    }
+});
 
 function openEditModal(instrumento) {
     document.getElementById('modalTitle').textContent = 'Editar Instrumento';
