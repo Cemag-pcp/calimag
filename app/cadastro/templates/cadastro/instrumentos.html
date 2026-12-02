@@ -139,12 +139,6 @@
             <!-- Grid 2 colunas -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-1">Código *</label>
-                    <input type="text" id="codigo" required class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
-                    <p id="ultimaTagHint" class="mt-1 text-xs text-gray-500"></p>
-                </div>
-
-                <div>
                     <label class="block text-sm font-medium text-gray-700 mb-1">Tipo *</label>
                     <select id="tipo_instrumento_id" required class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
                         <option value="">Selecione...</option>
@@ -153,6 +147,24 @@
                         <input type="checkbox" id="instrumento_controlado" class="h-4 w-4 mr-2" checked>
                         <span class="text-sm text-gray-700">Instrumento controlado</span>
                     </label>
+                </div>
+
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Código *</label>
+                    <div class="relative">
+                        <input type="text" id="codigo" required class="w-full px-3 py-2 pr-9 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
+                        <svg id="codigoCheckSpinner" class="hidden animate-spin absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+                        </svg>
+                        <svg id="codigoCheckOk" class="hidden absolute right-3 top-1/2 -translate-y-1/2 h-5 w-5 text-green-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" stroke="currentColor" d="M5 13l4 4L19 7"/>
+                        </svg>
+                        <svg id="codigoCheckFail" class="hidden absolute right-3 top-1/2 -translate-y-1/2 h-5 w-5 text-red-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" stroke="currentColor" d="M6 18L18 6M6 6l12 12"/>
+                        </svg>
+                    </div>
+                    <p id="ultimaTagHint" class="mt-1 text-xs text-gray-500"></p>
                 </div>
             </div>
             
@@ -941,31 +953,139 @@ function openCreateModal() {
     document.getElementById('periodicidade').value = 365;
     const hint = document.getElementById('ultimaTagHint');
     if (hint) hint.textContent = '';
+    if (window.codigoCheckTimeout) clearTimeout(window.codigoCheckTimeout);
+    setCodigoEditable(false); // só libera digitação se o tipo escolhido não tiver nenhuma tag ainda
+    setCodigoCheckState('idle');
+}
+
+// Controle de bloqueio do campo Código: fica 100% automático (não editável) sempre que
+// existir um padrão de tag a seguir para o tipo selecionado. Só libera digitação manual
+// quando o tipo escolhido ainda não tem nenhum instrumento cadastrado.
+window.codigoAutoMode = false;
+
+function setCodigoEditable(editable) {
+    window.codigoAutoMode = !editable;
+    const codigoInput = document.getElementById('codigo');
+    if (!codigoInput) return;
+    codigoInput.readOnly = !editable;
 }
 
 // Ao selecionar o tipo de instrumento (apenas no cadastro de um novo instrumento),
-// busca e preenche automaticamente a última tag cadastrada para aquele tipo.
+// busca a última tag cadastrada para aquele tipo e preenche automaticamente a próxima
+// da sequência (ex.: última "TRM-CQ-001" preenche "TRM-CQ-002").
 document.getElementById('tipo_instrumento_id').addEventListener('change', async function() {
     const instrumentoId = document.getElementById('instrumentoId').value;
     const hint = document.getElementById('ultimaTagHint');
     const tipoId = this.value;
 
-    if (hint) hint.textContent = '';
-    if (instrumentoId || !tipoId) return; // só no cadastro de novo instrumento
+    const codigoInput = document.getElementById('codigo');
+    if (instrumentoId) return; // só no cadastro de novo instrumento
+
+    if (window.codigoCheckTimeout) clearTimeout(window.codigoCheckTimeout);
+
+    if (!tipoId) {
+        if (codigoInput) codigoInput.value = '';
+        if (hint) hint.textContent = '';
+        setCodigoEditable(false);
+        setCodigoCheckState('idle');
+        return;
+    }
 
     try {
         const resp = await fetch(`/cadastro/api/instrumentos/ultima-tag/?tipo_instrumento_id=${tipoId}`);
         const data = await resp.json();
         if (data.success && data.codigo) {
-            const codigoInput = document.getElementById('codigo');
-            if (codigoInput && !codigoInput.value.trim()) {
-                codigoInput.value = data.codigo;
-            }
+            const proximo = data.sugestao || data.codigo;
+            if (codigoInput) codigoInput.value = proximo;
             if (hint) hint.textContent = `Última tag cadastrada para este tipo: ${data.codigo}`;
+            setCodigoEditable(false);
+            checkCodigoDisponibilidade(proximo);
+        } else {
+            if (codigoInput) codigoInput.value = '';
+            if (hint) hint.textContent = 'Nenhuma tag cadastrada para este tipo ainda — informe o código manualmente.';
+            setCodigoEditable(true);
+            setCodigoCheckState('idle');
+            if (codigoInput) codigoInput.focus();
         }
     } catch (e) {
         console.error('Erro ao buscar última tag do tipo:', e);
+        setCodigoEditable(true);
     }
+});
+
+// Verifica em tempo real se o código (automático ou digitado manualmente) já está em uso
+window.codigoCheckTimeout = window.codigoCheckTimeout ?? null;
+
+const CODIGO_BORDER_CLASSES = ['border-gray-300', 'border-green-500', 'border-red-500', 'focus:ring-blue-500', 'focus:ring-green-500', 'focus:ring-red-500'];
+
+function setCodigoCheckState(state) {
+    const spinner = document.getElementById('codigoCheckSpinner');
+    const ok = document.getElementById('codigoCheckOk');
+    const fail = document.getElementById('codigoCheckFail');
+    const codigoInput = document.getElementById('codigo');
+
+    if (spinner) spinner.classList.add('hidden');
+    if (ok) ok.classList.add('hidden');
+    if (fail) fail.classList.add('hidden');
+
+    const locked = !!window.codigoAutoMode || state === 'loading';
+    if (codigoInput) {
+        codigoInput.classList.remove(...CODIGO_BORDER_CLASSES);
+        codigoInput.readOnly = locked;
+        codigoInput.classList.toggle('bg-gray-50', locked);
+        codigoInput.classList.toggle('cursor-not-allowed', locked);
+    }
+
+    if (state === 'loading') {
+        if (spinner) spinner.classList.remove('hidden');
+        if (codigoInput) codigoInput.classList.add('border-gray-300');
+    } else if (state === 'ok') {
+        if (ok) ok.classList.remove('hidden');
+        if (codigoInput) codigoInput.classList.add('border-green-500', 'focus:ring-green-500');
+    } else if (state === 'fail') {
+        if (fail) fail.classList.remove('hidden');
+        if (codigoInput) codigoInput.classList.add('border-red-500', 'focus:ring-red-500');
+    } else {
+        if (codigoInput) codigoInput.classList.add('border-gray-300', 'focus:ring-blue-500');
+    }
+}
+
+async function checkCodigoDisponibilidade(codigo) {
+    setCodigoCheckState('loading');
+    try {
+        const instrumentoId = document.getElementById('instrumentoId').value;
+        const params = new URLSearchParams({ codigo });
+        if (instrumentoId) params.append('exclude_id', instrumentoId);
+
+        const resp = await fetch(`/cadastro/api/instrumentos/verificar-codigo/?${params.toString()}`);
+        const data = await resp.json();
+
+        // Ignora resposta se o valor do campo já mudou nesse meio tempo
+        if (document.getElementById('codigo').value.trim() !== codigo) return;
+
+        if (data.success) {
+            setCodigoCheckState(data.disponivel ? 'ok' : 'fail');
+        } else {
+            setCodigoCheckState('idle');
+        }
+    } catch (e) {
+        console.error('Erro ao verificar disponibilidade do código:', e);
+        setCodigoCheckState('idle');
+    }
+}
+
+document.getElementById('codigo').addEventListener('input', function() {
+    const codigo = this.value.trim();
+
+    if (window.codigoCheckTimeout) clearTimeout(window.codigoCheckTimeout);
+
+    if (!codigo) {
+        setCodigoCheckState('idle');
+        return;
+    }
+
+    setCodigoCheckState('idle');
+    window.codigoCheckTimeout = setTimeout(() => checkCodigoDisponibilidade(codigo), 400);
 });
 
 function openEditModal(instrumento) {
@@ -982,6 +1102,11 @@ function openEditModal(instrumento) {
     document.getElementById('observacoes').value = instrumento.observacoes || '';
     document.getElementById('instrumentoModal').classList.remove('hidden');
     document.getElementById('periodicidade').value = instrumento.periodicidade || '';
+    const ultimaTagHint = document.getElementById('ultimaTagHint');
+    if (ultimaTagHint) ultimaTagHint.textContent = '';
+    if (window.codigoCheckTimeout) clearTimeout(window.codigoCheckTimeout);
+    setCodigoEditable(true); // editar um instrumento existente permite ajustar o código livremente
+    setCodigoCheckState('idle');
 }
 
 function closeModal() {

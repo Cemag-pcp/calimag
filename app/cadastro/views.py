@@ -9,6 +9,7 @@ from .models import Instrumento, Funcionario, PontoCalibracao, TipoInstrumento, 
 import csv
 import io
 import json
+import re
 
 
 def _detect_delimiter(sample_line):
@@ -183,10 +184,21 @@ def instrumento_create(request):
         }, status=400)
 
 
+def _proxima_tag_sequencial(codigo):
+    """Incrementa o número final do código (ex.: 'TRM-CQ-001' -> 'TRM-CQ-002'), preservando o zero-padding."""
+    match = re.match(r'^(.*?)(\d+)$', codigo)
+    if not match:
+        return None
+    prefixo, numero = match.groups()
+    proximo_numero = str(int(numero) + 1).zfill(len(numero))
+    return f'{prefixo}{proximo_numero}'
+
+
 @login_required
 @require_http_methods(["GET"])
 def ultima_tag_por_tipo_api(request):
-    """Retorna o código do último instrumento cadastrado para um tipo de instrumento."""
+    """Retorna o código do último instrumento cadastrado para um tipo de instrumento,
+    junto de uma sugestão de próxima tag seguindo o padrão sequencial identificado."""
     tipo_id = request.GET.get('tipo_instrumento_id')
     if not tipo_id:
         return JsonResponse({'success': False, 'message': 'tipo_instrumento_id é obrigatório'}, status=400)
@@ -198,9 +210,33 @@ def ultima_tag_por_tipo_api(request):
         .first()
     )
 
+    ultimo_codigo = ultimo.codigo if ultimo else None
+    sugestao = _proxima_tag_sequencial(ultimo_codigo) if ultimo_codigo else None
+
     return JsonResponse({
         'success': True,
-        'codigo': ultimo.codigo if ultimo else None,
+        'codigo': ultimo_codigo,
+        'sugestao': sugestao,
+    })
+
+
+@login_required
+@require_http_methods(["GET"])
+def verificar_codigo_api(request):
+    """Verifica se um código de instrumento já está em uso."""
+    codigo = (request.GET.get('codigo') or '').strip()
+    exclude_id = request.GET.get('exclude_id')
+
+    if not codigo:
+        return JsonResponse({'success': False, 'message': 'codigo é obrigatório'}, status=400)
+
+    qs = Instrumento.objects.filter(codigo__iexact=codigo)
+    if exclude_id:
+        qs = qs.exclude(id=exclude_id)
+
+    return JsonResponse({
+        'success': True,
+        'disponivel': not qs.exists(),
     })
 
 

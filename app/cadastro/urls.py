@@ -20,6 +20,7 @@ urlpatterns = [
     
     # Tipos de Instrumento
     path('api/instrumentos/ultima-tag/', views.ultima_tag_por_tipo_api, name='ultima_tag_por_tipo_api'),
+    path('api/instrumentos/verificar-codigo/', views.verificar_codigo_api, name='verificar_codigo_api'),
     path('api/tipos_instrumento/', views.tipos_instrumento_api, name='tipos_instrumento_api'),
     path('tipos-instrumento/', views.tipos_instrumento_list, name='tipos_instrumento_list'),
     path('api/tipos_instrumento/create/', views.tipos_instrumento_create, name='tipos_instrumento_create'),
